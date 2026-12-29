@@ -130,6 +130,3 @@ cilium status --wait
 kubectl taint node <CONTROL_PLANE_NODE_NAME> node-role.kubernetes.io/control-plane-
 ```
 
-## 검증 범위
-
-Bash 구문과 root 권한 없이 실행할 때의 중단 동작을 확인했습니다. 실제 Linux 노드의 패키지 설치, Cilium 배포, 워커 조인은 별도 환경 검증이 필요합니다.

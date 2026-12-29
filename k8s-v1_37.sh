@@ -1,5 +1,15 @@
 #!/bin/bash
-set -e
+set -euo pipefail
+
+if [[ "${EUID}" -ne 0 ]]; then
+    echo "[ERROR] sudo bash $0 으로 실행하세요."
+    exit 1
+fi
+
+if [[ -f /etc/kubernetes/admin.conf || -f /etc/kubernetes/kubelet.conf ]]; then
+    echo "[ERROR] 기존 Kubernetes 설정이 있습니다. 새 노드에서 실행하세요."
+    exit 1
+fi
 
 # ============================================================
 # Version Configuration
@@ -10,8 +20,8 @@ set -e
 KUBERNETES_VERSION="v1.37"
 CRIO_VERSION="v1.37"
 
-# Kubernetes 1.37을 공식 테스트 대상으로 포함하는 Cilium 계열.
-# 주의: 현재 1.21은 pre-release 상태.
+# 기존 1.37 설치 스크립트의 Cilium 버전을 유지합니다.
+# pre-release이므로 운영 적용 전 호환성과 동작을 검증하세요.
 CILIUM_VERSION="1.21.0-pre.2"
 
 POD_CIDR="10.85.0.0/16"
@@ -99,7 +109,7 @@ apt-get install -y \
     kubectl
 
 # 자동 버전 변경 방지
-apt-mark hold kubelet kubeadm kubectl
+apt-mark hold kubelet kubeadm kubectl cri-o
 
 echo ""
 echo "=========================================="
@@ -109,7 +119,7 @@ echo "=========================================="
 kubeadm version
 kubelet --version
 kubectl version --client
-crio --version | head -n 5
+crio --version | sed -n '1,5p'
 
 
 # ============================================================
@@ -138,7 +148,7 @@ echo "[Step 6] Swap 비활성화"
 swapoff -a
 
 # 재부팅 후에도 swap 비활성
-sed -i '/ swap / s/^\(.*\)$/#\1/g' /etc/fstab
+sed -ri '/^[^#].*\sswap\s/s/^/#/' /etc/fstab
 
 echo "Current swap:"
 swapon --show
@@ -196,6 +206,7 @@ systemctl enable kubelet
 echo "[Step 10] Kubernetes Control Plane 초기화"
 
 kubeadm init \
+    --kubernetes-version="$(kubeadm version -o short)" \
     --pod-network-cidr="${POD_CIDR}" \
     --cri-socket=unix:///var/run/crio/crio.sock
 
@@ -246,7 +257,7 @@ helm version
 echo "[Step 13] Cilium CLI 설치"
 
 CILIUM_CLI_VERSION=$(
-    curl -s \
+    curl -fsSL \
     https://raw.githubusercontent.com/cilium/cilium-cli/main/stable.txt
 )
 
@@ -283,7 +294,8 @@ cilium version
 echo "[Step 14] Cilium ${CILIUM_VERSION} 설치"
 
 cilium install \
-    --version "${CILIUM_VERSION}"
+    --version "${CILIUM_VERSION}" \
+    --set ipam.mode=kubernetes
 
 echo ""
 echo "[Step 14-1] Cilium 상태 확인"
@@ -362,7 +374,7 @@ kubectl version --client
 
 echo ""
 echo "CRI-O:"
-crio --version | head -n 5
+crio --version | sed -n '1,5p'
 
 echo ""
 echo "Cilium:"

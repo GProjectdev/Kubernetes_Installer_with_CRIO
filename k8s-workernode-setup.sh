@@ -8,15 +8,11 @@ set -Eeuo pipefail
 # 실행 예:
 #   sudo bash k8s-workernode-setup.sh
 #
-# Join까지 자동 수행:
-#   sudo JOIN_COMMAND='kubeadm join 10.0.0.10:6443 \
-#     --token abcdef.0123456789abcdef \
-#     --discovery-token-ca-cert-hash sha256:...' \
-#     bash k8s-workernode-setup.sh
+# 설치 후 Control Plane에서 발급한 kubeadm join 명령을 별도로 실행합니다.
 # ============================================================
 
-KUBERNETES_VERSION="${KUBERNETES_VERSION:-v1.33}"
-CRIO_VERSION="${CRIO_VERSION:-v1.33}"
+KUBERNETES_VERSION="v1.37"
+CRIO_VERSION="v1.37"
 
 CRIO_SOCKET="unix:///var/run/crio/crio.sock"
 
@@ -47,6 +43,11 @@ fi
 
 if [[ ! -f /etc/os-release ]]; then
     echo "/etc/os-release를 찾을 수 없습니다."
+    exit 1
+fi
+
+if [[ -f /etc/kubernetes/admin.conf || -f /etc/kubernetes/kubelet.conf ]]; then
+    echo "[ERROR] 기존 Kubernetes 설정이 있습니다. 새 노드에서 실행하세요."
     exit 1
 fi
 
@@ -167,7 +168,8 @@ log "[Step 8] CRI-O 및 kubelet 서비스 활성화"
 
 systemctl daemon-reload
 systemctl enable --now crio
-systemctl enable --now kubelet
+# kubelet은 kubeadm join이 설정을 생성한 뒤 시작합니다.
+systemctl enable kubelet
 
 log "[Step 9] CRI-O 상태 확인"
 
@@ -209,46 +211,19 @@ echo
 kubeadm version -o short
 kubelet --version
 kubectl version --client
-crio --version | head -n 1
+crio --version | sed -n '1p'
 
-# ------------------------------------------------------------
-# 선택 사항: Control Plane에 자동 Join
-#
-# 토큰이 포함된 Join 명령을 파일에 직접 기록하지 말고,
-# JOIN_COMMAND 환경변수로 전달한다.
-# ------------------------------------------------------------
-if [[ -n "${JOIN_COMMAND:-}" ]]; then
-    log "[Step 11] Kubernetes 클러스터 Join"
+log "Worker Node 사전 설치 완료"
 
-    # 이미 Join된 노드라면 중복 실행 방지
-    if [[ -f /etc/kubernetes/kubelet.conf ]]; then
-        echo "이미 /etc/kubernetes/kubelet.conf가 존재합니다."
-        echo "이 노드는 이미 클러스터에 Join된 것으로 보입니다."
-        exit 1
-    fi
-
-    # CRI-O 소켓을 명시하지 않은 경우 자동 추가
-    if [[ "${JOIN_COMMAND}" != *"--cri-socket"* ]]; then
-        JOIN_COMMAND="${JOIN_COMMAND} --cri-socket ${CRIO_SOCKET}"
-    fi
-
-    eval "${JOIN_COMMAND}"
-
-    echo
-    echo "Worker Node Join 명령을 완료했습니다."
-else
-    log "Worker Node 사전 설치 완료"
-
-    echo "아직 Kubernetes 클러스터에 Join하지 않았습니다."
-    echo
-    echo "Control Plane에서 다음 명령으로 Join 명령을 생성하십시오:"
-    echo
-    echo "  kubeadm token create --print-join-command"
-    echo
-    echo "출력된 명령을 이 Worker Node에서 다음과 같이 실행하십시오:"
-    echo
-    echo "  sudo kubeadm join <CONTROL_PLANE_IP>:6443 \\"
-    echo "    --token <TOKEN> \\"
-    echo "    --discovery-token-ca-cert-hash sha256:<HASH> \\"
-    echo "    --cri-socket ${CRIO_SOCKET}"
-fi
+echo "아직 Kubernetes 클러스터에 Join하지 않았습니다."
+echo
+echo "Control Plane에서 다음 명령으로 Join 명령을 생성하십시오:"
+echo
+echo "  kubeadm token create --print-join-command"
+echo
+echo "출력된 명령을 이 Worker Node에서 다음과 같이 실행하십시오:"
+echo
+echo "  sudo kubeadm join <CONTROL_PLANE_IP>:6443 \\"
+echo "    --token <TOKEN> \\"
+echo "    --discovery-token-ca-cert-hash sha256:<HASH> \\"
+echo "    --cri-socket ${CRIO_SOCKET}"
